@@ -12,7 +12,12 @@
 // plentiful (late orders, or many units left). The bid sits at that
 // scarcity fraction of the room between the cheapest valid bid
 // (cost + 1) and the ceiling, rounded down to a whole point and clamped
-// into the valid range. Everything is integer arithmetic on the line
+// into the valid range. Two refinements sit on top of the scarcity
+// fraction: an order whose ceiling is generous per capacity unit is
+// worth chasing harder (the fraction drops), while a thin-margin order
+// is only taken near its ceiling; and seat 2, which loses equal bids,
+// shades one point lower wherever the room allows. Everything is
+// integer arithmetic on the line
 // itself: no clock, no randomness, no state between lines, so two runs
 // on the same input write identical bytes.
 
@@ -49,6 +54,17 @@ function scarcityPermille(m: Moment): number {
   return clamp(500 + Math.floor((shortfall * 500) / 90), 60, 920);
 }
 
+// Adjustment to the scarcity fraction from how profitable the order is
+// per capacity unit. The best possible margin is 25 points on a size-1
+// order at the 28 ceiling; the thinnest valid margin is 1 point spread
+// over up to 5 units. Generous orders pull the fraction down (bid
+// keener to win them), thin orders push it up (only win them near the
+// ceiling, keeping scarce capacity for better orders).
+function valueAdjustmentPermille(m: Moment): number {
+  const margin = m.ceiling - COST_PER_UNIT * m.size;
+  return clamp(240 - Math.floor((margin * 40) / m.size), -240, 200);
+}
+
 function decide(m: Moment): string {
   const cost = COST_PER_UNIT * m.size;
   const cheapest = cost + 1;
@@ -56,8 +72,18 @@ function decide(m: Moment): string {
     return "pass";
   }
   const room = m.ceiling - cheapest;
-  const extra = Math.floor((room * scarcityPermille(m)) / 1000);
-  const bid = clamp(cheapest + extra, cheapest, m.ceiling);
+  const permille = clamp(
+    scarcityPermille(m) + valueAdjustmentPermille(m),
+    0,
+    1000,
+  );
+  const extra = Math.floor((room * permille) / 1000);
+  let bid = clamp(cheapest + extra, cheapest, m.ceiling);
+  // Seat 1 wins equal bids, so from seat 2 an equal price loses: shade
+  // one point lower when that stays a valid bid.
+  if (m.seat === 2 && bid > cheapest) {
+    bid -= 1;
+  }
   return String(bid);
 }
 
