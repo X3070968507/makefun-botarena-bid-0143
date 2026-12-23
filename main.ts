@@ -16,8 +16,11 @@
 // fraction: an order whose ceiling is generous per capacity unit is
 // worth chasing harder (the fraction drops), while a thin-margin order
 // is only taken near its ceiling; and seat 2, which loses equal bids,
-// shades one point lower wherever the room allows. Everything is
-// integer arithmetic on the line
+// shades one point lower wherever the room allows. Near the end,
+// capacity that could not be spent even by winning every remaining
+// order (at most 5 units each) would expire worthless, so an order
+// paid for out of that surplus is bid at the cheapest valid price.
+// Everything is integer arithmetic on the line
 // itself: no clock, no randomness, no state between lines, so two runs
 // on the same input write identical bytes.
 
@@ -65,11 +68,28 @@ function valueAdjustmentPermille(m: Moment): number {
   return clamp(240 - Math.floor((margin * 40) / m.size), -240, 200);
 }
 
+// True when this order can be paid for entirely out of capacity that
+// would otherwise expire: after this order, the remaining orders can
+// absorb at most 5 units each, so any capacity beyond that is surplus
+// with no future use and should be spent as cheaply as possible now.
+function paidFromSurplus(m: Moment): boolean {
+  const ordersAfter = TOTAL_ORDERS - m.order;
+  const usableAfter = 5 * ordersAfter;
+  return m.capacity - m.size >= usableAfter;
+}
+
 function decide(m: Moment): string {
   const cost = COST_PER_UNIT * m.size;
   const cheapest = cost + 1;
-  if (m.size > m.capacity || cheapest > m.ceiling) {
+  if (
+    !Number.isFinite(m.order + m.size + m.ceiling + m.capacity + m.seat) ||
+    m.size > m.capacity ||
+    cheapest > m.ceiling
+  ) {
     return "pass";
+  }
+  if (paidFromSurplus(m)) {
+    return String(cheapest);
   }
   const room = m.ceiling - cheapest;
   const permille = clamp(
